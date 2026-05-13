@@ -1,0 +1,12 @@
+[package]
+name = "sqlite-mini"
+version = "0.1.0"
+edition = "2021"
+build = "build.rs"
+# `links = "sqlite3"` declares that this crate provides the native sqlite3
+# library, so cargo will refuse to link two different sqlite-mini versions
+# (or another crate that also claims sqlite3) into the same binary.
+links = "sqlite3"
+
+[dependencies]
+# None - this crate is pure FFI to a statically-linked C library.

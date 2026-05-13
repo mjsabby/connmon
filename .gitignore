@@ -1,0 +1,25 @@
+# Rust / Cargo
+/target
+Cargo.lock
+
+# Generated debug symbols
+*.pdb
+
+# Editor / IDE
+/.idea
+/.vscode
+*.swp
+*.swo
+
+# OS junk
+Thumbs.db
+.DS_Store
+*.lnk
+
+# Backup files
+**/*.rs.bk
+
+# Local-only logs from interactive testing
+/build.log
+/out.log
+/err.log

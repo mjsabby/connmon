@@ -1,0 +1,429 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>connmon</title>
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; font: 13px/1.4 ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+    background: #0e1116; color: #d8dee9;
+  }
+  header {
+    padding: 10px 16px; background: #161b22; border-bottom: 1px solid #2a313c;
+    display: flex; gap: 14px; align-items: center; flex-wrap: wrap;
+  }
+  header h1 { font-size: 14px; margin: 0 12px 0 0; color: #88c0d0; font-weight: 600; }
+  header .stat { color: #8b949e; }
+  header .stat b { color: #d8dee9; font-weight: 600; }
+  nav { display: flex; gap: 4px; margin-left: auto; }
+  nav button {
+    background: #21262d; color: #d8dee9; border: 1px solid #30363d; padding: 4px 10px;
+    font: inherit; cursor: pointer; border-radius: 4px;
+  }
+  nav button.active { background: #1f6feb; border-color: #1f6feb; color: white; }
+
+  main { padding: 14px 16px; }
+  .panel { display: none; }
+  .panel.active { display: block; }
+
+  form.filters { display: flex; gap: 8px; flex-wrap: wrap; align-items: end; margin-bottom: 12px; }
+  form.filters label { display: flex; flex-direction: column; gap: 3px; font-size: 11px; color: #8b949e; }
+  form.filters input, form.filters select {
+    background: #0d1117; color: #d8dee9; border: 1px solid #30363d; border-radius: 4px;
+    padding: 5px 7px; font: inherit; min-width: 140px;
+  }
+  form.filters button {
+    background: #238636; color: white; border: 0; padding: 6px 12px; border-radius: 4px;
+    cursor: pointer; font: inherit;
+  }
+  form.filters button.secondary { background: #30363d; }
+
+  table { width: 100%; border-collapse: collapse; font-size: 12px; }
+  th, td { padding: 5px 8px; border-bottom: 1px solid #1f242c; text-align: left; vertical-align: top; }
+  th { background: #161b22; color: #8b949e; font-weight: 600; position: sticky; top: 0; }
+  tbody tr:hover { background: #161b22; }
+  td.mono { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; }
+  td.cmd { color: #8b949e; max-width: 480px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  td.cmd:hover { white-space: normal; word-break: break-all; }
+  td a { color: #58a6ff; text-decoration: none; }
+  td a:hover { text-decoration: underline; }
+  .pill { display: inline-block; padding: 0 6px; border-radius: 8px; background: #21262d; font-size: 11px; color: #8b949e; }
+  .pill.ok { background: #033a16; color: #56d364; }
+  .pill.err { background: #3b1014; color: #ff7b72; }
+  .empty { color: #6e7681; padding: 20px; text-align: center; }
+  .grid { display: grid; gap: 14px; grid-template-columns: 1fr 1fr; }
+  .card { background: #161b22; border: 1px solid #2a313c; border-radius: 6px; padding: 12px; }
+  .card h3 { margin: 0 0 8px; font-size: 12px; color: #88c0d0; }
+  .kv { display: grid; grid-template-columns: 130px 1fr; gap: 4px 12px; font-size: 12px; }
+  .kv b { font-weight: 600; color: #8b949e; }
+  pre { white-space: pre-wrap; word-break: break-all; font-size: 11px; color: #8b949e; margin: 0; }
+</style>
+</head>
+<body>
+<header>
+  <h1>connmon</h1>
+  <span class="stat">resolutions <b id="stat-total">…</b></span>
+  <span class="stat">domains <b id="stat-domains">…</b></span>
+  <span class="stat">connections <b id="stat-conn">…</b></span>
+  <span class="stat">processes <b id="stat-procs">…</b></span>
+  <nav>
+    <button data-tab="resolutions" class="active">Resolutions</button>
+    <button data-tab="domain">Domain lookup</button>
+    <button data-tab="connections">Connections</button>
+    <button data-tab="processes">Processes</button>
+    <button data-tab="stats">Stats</button>
+    <button id="prune-btn" style="background:#5d2630;border-color:#5d2630">Prune…</button>
+  </nav>
+</header>
+
+<main>
+  <!-- ----- Resolutions ----- -->
+  <section class="panel active" id="panel-resolutions">
+    <form class="filters" id="f-res">
+      <label>Domain contains <input name="domain" placeholder="example.com"></label>
+      <label>IP contains <input name="ip" placeholder="8.8."></label>
+      <label>Process contains <input name="process" placeholder="chrome.exe"></label>
+      <label>PID <input name="pid" type="number" min="0"></label>
+      <label>From (local) <input name="from" type="datetime-local" step="1"></label>
+      <label>To (local) <input name="to" type="datetime-local" step="1"></label>
+      <label>Limit <input name="limit" type="number" min="1" max="50000" value="500"></label>
+      <button type="submit">Query</button>
+      <button type="button" class="secondary" id="f-res-clear">Clear</button>
+    </form>
+    <div id="res-out"></div>
+  </section>
+
+  <!-- ----- Domain ----- -->
+  <section class="panel" id="panel-domain">
+    <form class="filters" id="f-domain">
+      <label>Domain (exact) <input name="name" required placeholder="api.github.com" style="min-width:280px"></label>
+      <button type="submit">Look up</button>
+    </form>
+    <div id="domain-out"></div>
+  </section>
+
+  <!-- ----- Connections ----- -->
+  <section class="panel" id="panel-connections">
+    <form class="filters" id="f-conn">
+      <label>Process contains <input name="process" placeholder="chrome.exe"></label>
+      <label>Dest IP contains <input name="dst_ip" placeholder="140.82."></label>
+      <label>Dest port <input name="dst_port" type="number" min="0" max="65535"></label>
+      <label>Family
+        <select name="family"><option value="">any</option><option value="4">IPv4</option><option value="6">IPv6</option></select>
+      </label>
+      <label>PID <input name="pid" type="number" min="0"></label>
+      <label>From (local) <input name="from" type="datetime-local" step="1"></label>
+      <label>To (local) <input name="to" type="datetime-local" step="1"></label>
+      <label>Limit <input name="limit" type="number" min="1" max="50000" value="500"></label>
+      <label><input type="checkbox" name="annotate" checked> annotate domain</label>
+      <button type="submit">Query</button>
+      <button type="button" class="secondary" id="f-conn-clear">Clear</button>
+    </form>
+    <div id="conn-out"></div>
+  </section>
+
+  <!-- ----- Processes ----- -->
+  <section class="panel" id="panel-processes">
+    <div id="proc-out"></div>
+  </section>
+
+  <!-- ----- Stats ----- -->
+  <section class="panel" id="panel-stats">
+    <div id="stats-out"></div>
+  </section>
+
+  <!-- ----- Prune modal ----- -->
+  <div id="prune-modal" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,0.6);z-index:10;align-items:center;justify-content:center">
+    <div style="background:#161b22;border:1px solid #30363d;border-radius:6px;padding:20px;min-width:380px">
+      <h3 style="margin:0 0 12px;color:#88c0d0">Prune database</h3>
+      <p style="color:#8b949e;font-size:12px;margin:0 0 12px">Delete rows from local SQLite. Cannot be undone. WAL is checkpointed afterwards.</p>
+      <div style="display:flex;flex-direction:column;gap:8px;margin-bottom:14px">
+        <label>Table:
+          <select id="prune-table" style="background:#0d1117;color:#d8dee9;border:1px solid #30363d;padding:4px;border-radius:4px;margin-left:6px">
+            <option value="all">all (resolutions + connections)</option>
+            <option value="connections" selected>connections only</option>
+            <option value="resolutions">resolutions only</option>
+          </select>
+        </label>
+        <label>Older than:
+          <select id="prune-older" style="background:#0d1117;color:#d8dee9;border:1px solid #30363d;padding:4px;border-radius:4px;margin-left:6px">
+            <option value="3600">1 hour</option>
+            <option value="86400" selected>24 hours</option>
+            <option value="604800">7 days</option>
+            <option value="2592000">30 days</option>
+            <option value="0">EVERYTHING (delete all rows)</option>
+          </select>
+        </label>
+      </div>
+      <div style="display:flex;gap:8px;justify-content:flex-end">
+        <button id="prune-cancel" class="secondary" style="background:#30363d;color:#d8dee9;border:0;padding:6px 12px;border-radius:4px;cursor:pointer;font:inherit">Cancel</button>
+        <button id="prune-confirm" style="background:#da3633;color:white;border:0;padding:6px 12px;border-radius:4px;cursor:pointer;font:inherit">Prune</button>
+      </div>
+      <div id="prune-result" style="margin-top:10px;font-size:12px;color:#8b949e"></div>
+    </div>
+  </div>
+</main>
+
+<script>
+const $ = (s, root=document) => root.querySelector(s);
+const $$ = (s, root=document) => Array.from(root.querySelectorAll(s));
+
+const QTYPE = {1:"A",2:"NS",5:"CNAME",6:"SOA",12:"PTR",15:"MX",16:"TXT",28:"AAAA",33:"SRV",35:"NAPTR",43:"DS",46:"RRSIG",48:"DNSKEY",65:"HTTPS"};
+
+function fmtTs(ms) {
+  if (!ms || ms <= 0) return "";
+  const d = new Date(ms);
+  return d.toLocaleString();
+}
+function dtLocalToMs(v) {
+  if (!v) return null;
+  return new Date(v).getTime();
+}
+function tsToDtLocal(ms) {
+  if (!ms) return "";
+  const d = new Date(ms);
+  const pad = n => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+}
+function statusPill(s) {
+  if (s === 0 || s === null || s === undefined) return `<span class="pill ok">ok</span>`;
+  return `<span class="pill err">err ${s}</span>`;
+}
+function escapeHtml(s) {
+  if (s === null || s === undefined) return "";
+  return String(s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+}
+
+async function api(path) {
+  const r = await fetch(path);
+  if (!r.ok) throw new Error(`${path}: ${r.status}`);
+  return r.json();
+}
+
+function renderResolutions(rows) {
+  if (!rows.length) return `<div class="empty">No resolutions match.</div>`;
+  const lines = rows.map(r => `
+    <tr>
+      <td class="mono">${fmtTs(r.ts)}</td>
+      <td><a href="#" data-domain="${escapeHtml(r.domain)}">${escapeHtml(r.domain)}</a></td>
+      <td class="mono">${escapeHtml(r.ip || "")}</td>
+      <td>${statusPill(r.status)}</td>
+      <td>${escapeHtml(QTYPE[r.qtype] || r.qtype || "")}</td>
+      <td class="mono"><a href="#" data-process="${escapeHtml(r.process_name||"")}">${escapeHtml(r.process_name || "")}</a> <span class="pill">${r.pid||""}</span></td>
+      <td class="cmd" title="${escapeHtml(r.command_line||"")}">${escapeHtml(r.command_line || "")}</td>
+    </tr>`).join("");
+  return `<table>
+    <thead><tr><th>When</th><th>Domain</th><th>IP</th><th>Status</th><th>Type</th><th>Process</th><th>Command line</th></tr></thead>
+    <tbody>${lines}</tbody></table>`;
+}
+
+async function loadResolutions(form) {
+  const fd = new FormData(form);
+  const params = new URLSearchParams();
+  for (const [k, v] of fd.entries()) {
+    if (!String(v).trim()) continue;
+    if (k === "from" || k === "to") {
+      const ms = dtLocalToMs(v); if (ms !== null) params.set(k, ms);
+    } else {
+      params.set(k, v);
+    }
+  }
+  const j = await api("/api/resolutions?" + params.toString());
+  $("#res-out").innerHTML = renderResolutions(j.resolutions || []);
+  hookLinks($("#res-out"));
+}
+
+async function loadDomain(name) {
+  const j = await api("/api/domain/" + encodeURIComponent(name));
+  const ips = (j.ips||[]).map(p => `<li><span class="mono">${escapeHtml(p.key)}</span> <span class="pill">${p.count}</span></li>`).join("") || "<li class='empty'>none</li>";
+  const procs = (j.processes||[]).map(p => `<li><a href="#" data-process="${escapeHtml(p.key)}">${escapeHtml(p.key)}</a> <span class="pill">${p.count}</span></li>`).join("") || "<li class='empty'>none</li>";
+  $("#domain-out").innerHTML = `
+    <div class="grid">
+      <div class="card">
+        <h3>Summary</h3>
+        <div class="kv">
+          <b>domain</b><span>${escapeHtml(j.domain)}</span>
+          <b>ever resolved?</b><span>${j.ever_resolved ? "yes" : "no"}</span>
+          <b>resolutions</b><span>${j.count}</span>
+          <b>first</b><span>${fmtTs(j.first_ts)}</span>
+          <b>last</b><span>${fmtTs(j.last_ts)}</span>
+        </div>
+      </div>
+      <div class="card">
+        <h3>Known IPs</h3>
+        <ul>${ips}</ul>
+      </div>
+      <div class="card">
+        <h3>Resolved by</h3>
+        <ul>${procs}</ul>
+      </div>
+      <div class="card">
+        <h3>Recent (200)</h3>
+        ${renderResolutions(j.recent||[])}
+      </div>
+    </div>`;
+  hookLinks($("#domain-out"));
+}
+
+async function loadProcesses() {
+  const j = await api("/api/processes");
+  const rows = (j.processes||[]).map(p => `
+    <tr>
+      <td><a href="#" data-process="${escapeHtml(p.process)}">${escapeHtml(p.process)}</a></td>
+      <td class="mono">${p.resolutions}</td>
+      <td class="mono">${p.distinct_domains}</td>
+      <td class="mono">${fmtTs(p.first_ts)}</td>
+      <td class="mono">${fmtTs(p.last_ts)}</td>
+    </tr>`).join("");
+  $("#proc-out").innerHTML = rows ? `
+    <table><thead><tr><th>Process</th><th>Resolutions</th><th>Distinct domains</th><th>First seen</th><th>Last seen</th></tr></thead>
+    <tbody>${rows}</tbody></table>` : `<div class="empty">No data yet.</div>`;
+  hookLinks($("#proc-out"));
+}
+
+async function loadProcessDetail(name) {
+  const j = await api("/api/process/" + encodeURIComponent(name));
+  const domains = (j.domains||[]).map(d => `<li><a href="#" data-domain="${escapeHtml(d.key)}">${escapeHtml(d.key)}</a> <span class="pill">${d.count}</span></li>`).join("") || "<li class='empty'>none</li>";
+  $("#proc-out").innerHTML = `
+    <div class="grid">
+      <div class="card">
+        <h3>${escapeHtml(j.process)}</h3>
+        <div class="kv"><b>resolutions</b><span>${j.count}</span></div>
+      </div>
+      <div class="card">
+        <h3>Top domains</h3>
+        <ul>${domains}</ul>
+      </div>
+      <div class="card" style="grid-column:1/-1">
+        <h3>Recent (200)</h3>
+        ${renderResolutions(j.recent||[])}
+      </div>
+    </div>
+    <p><a href="#" id="back-procs">← all processes</a></p>`;
+  $("#back-procs").addEventListener("click", e => { e.preventDefault(); loadProcesses(); });
+  hookLinks($("#proc-out"));
+}
+
+async function loadStats() {
+  const j = await api("/api/stats");
+  const td = (j.top_domains||[]).map(p => `<li><a href="#" data-domain="${escapeHtml(p.key)}">${escapeHtml(p.key)}</a> <span class="pill">${p.count}</span></li>`).join("") || "<li class='empty'>none</li>";
+  const tp = (j.top_processes||[]).map(p => `<li><a href="#" data-process="${escapeHtml(p.key)}">${escapeHtml(p.key)}</a> <span class="pill">${p.count}</span></li>`).join("") || "<li class='empty'>none</li>";
+  $("#stats-out").innerHTML = `
+    <div class="grid">
+      <div class="card"><h3>Top domains</h3><ul>${td}</ul></div>
+      <div class="card"><h3>Top processes</h3><ul>${tp}</ul></div>
+    </div>`;
+  hookLinks($("#stats-out"));
+}
+
+async function refreshHeaderStats() {
+  try {
+    const j = await api("/api/stats");
+    $("#stat-total").textContent = j.total ?? 0;
+    $("#stat-domains").textContent = j.distinct_domains ?? 0;
+    $("#stat-conn").textContent = j.connections_total ?? 0;
+    $("#stat-procs").textContent = j.distinct_processes ?? 0;
+  } catch (e) { /* ignore */ }
+}
+
+function renderConnections(rows) {
+  if (!rows.length) return `<div class="empty">No connections match.</div>`;
+  const hasDomain = rows.some(r => "domain" in r);
+  const lines = rows.map(r => `
+    <tr>
+      <td class="mono">${fmtTs(r.ts)}</td>
+      <td class="mono">${r.family === 6 ? "v6" : "v4"}</td>
+      <td class="mono">${escapeHtml(r.dst_ip || "")}:${r.dst_port}</td>
+      ${hasDomain ? `<td>${r.domain ? `<a href="#" data-domain="${escapeHtml(r.domain)}">${escapeHtml(r.domain)}</a>` : `<span class="pill">?</span>`}</td>` : ""}
+      <td class="mono">${escapeHtml(r.src_ip || "")}:${r.src_port||""}</td>
+      <td class="mono"><a href="#" data-process="${escapeHtml(r.process_name||"")}">${escapeHtml(r.process_name || "")}</a> <span class="pill">${r.pid||""}</span></td>
+      <td class="cmd" title="${escapeHtml(r.command_line||"")}">${escapeHtml(r.command_line || "")}</td>
+    </tr>`).join("");
+  return `<table>
+    <thead><tr><th>When</th><th>Fam</th><th>Destination</th>${hasDomain?"<th>Domain (correlated)</th>":""}<th>Source</th><th>Process</th><th>Command line</th></tr></thead>
+    <tbody>${lines}</tbody></table>`;
+}
+
+async function loadConnections(form) {
+  const fd = new FormData(form);
+  const params = new URLSearchParams();
+  for (const [k, v] of fd.entries()) {
+    if (k === "annotate") { params.set("annotate", "domain"); continue; }
+    if (!String(v).trim()) continue;
+    if (k === "from" || k === "to") {
+      const ms = dtLocalToMs(v); if (ms !== null) params.set(k, ms);
+    } else {
+      params.set(k, v);
+    }
+  }
+  const j = await api("/api/connections?" + params.toString());
+  $("#conn-out").innerHTML = renderConnections(j.connections || []);
+  hookLinks($("#conn-out"));
+}
+
+function hookLinks(root) {
+  $$("a[data-domain]", root).forEach(a => a.addEventListener("click", e => {
+    e.preventDefault();
+    showTab("domain");
+    $("#f-domain input[name=name]").value = a.dataset.domain;
+    loadDomain(a.dataset.domain);
+  }));
+  $$("a[data-process]", root).forEach(a => a.addEventListener("click", e => {
+    e.preventDefault();
+    showTab("processes");
+    loadProcessDetail(a.dataset.process);
+  }));
+}
+
+function showTab(name) {
+  $$("nav button[data-tab]").forEach(b => b.classList.toggle("active", b.dataset.tab === name));
+  $$(".panel").forEach(p => p.classList.toggle("active", p.id === "panel-" + name));
+  if (name === "processes") loadProcesses();
+  if (name === "stats") loadStats();
+  if (name === "connections") loadConnections($("#f-conn"));
+}
+
+document.addEventListener("DOMContentLoaded", () => {
+  $$("nav button[data-tab]").forEach(b => b.addEventListener("click", () => showTab(b.dataset.tab)));
+
+  $("#f-res").addEventListener("submit", e => { e.preventDefault(); loadResolutions(e.target).catch(err => $("#res-out").innerHTML = `<div class="empty">error: ${escapeHtml(err.message)}</div>`); });
+  $("#f-res-clear").addEventListener("click", () => { $("#f-res").reset(); loadResolutions($("#f-res")); });
+
+  $("#f-domain").addEventListener("submit", e => {
+    e.preventDefault();
+    const name = $("#f-domain input[name=name]").value.trim();
+    if (name) loadDomain(name).catch(err => $("#domain-out").innerHTML = `<div class="empty">error: ${escapeHtml(err.message)}</div>`);
+  });
+
+  $("#f-conn").addEventListener("submit", e => { e.preventDefault(); loadConnections(e.target).catch(err => $("#conn-out").innerHTML = `<div class="empty">error: ${escapeHtml(err.message)}</div>`); });
+  $("#f-conn-clear").addEventListener("click", () => { $("#f-conn").reset(); $("#f-conn input[name=annotate]").checked = true; loadConnections($("#f-conn")); });
+
+  // Prune modal wiring.
+  const modal = $("#prune-modal");
+  $("#prune-btn").addEventListener("click", () => { $("#prune-result").textContent = ""; modal.style.display = "flex"; });
+  $("#prune-cancel").addEventListener("click", () => { modal.style.display = "none"; });
+  $("#prune-confirm").addEventListener("click", async () => {
+    const table = $("#prune-table").value;
+    const older = $("#prune-older").value;
+    const params = new URLSearchParams({ table });
+    if (older !== "0") params.set("older_than_seconds", older);
+    $("#prune-result").textContent = "pruning...";
+    try {
+      const r = await fetch("/api/prune?" + params.toString(), { method: "POST" });
+      const j = await r.json();
+      $("#prune-result").textContent = `deleted ${j.deleted_connections||0} connections, ${j.deleted_resolutions||0} resolutions`;
+      refreshHeaderStats();
+    } catch (e) {
+      $("#prune-result").textContent = "error: " + e.message;
+    }
+  });
+
+  loadResolutions($("#f-res"));
+  refreshHeaderStats();
+  setInterval(refreshHeaderStats, 5000);
+});
+</script>
+</body>
+</html>

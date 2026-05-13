@@ -1,0 +1,10 @@
+# Statically link the MSVC C runtime so the resulting connmon.exe has zero
+# non-OS DLL dependencies (no VCRUNTIME140.dll, no api-ms-win-crt-*.dll).
+# This makes the binary truly self-contained — only kernel32 / ntdll /
+# advapi32 / ws2_32 / tdh / bcryptprimitives are imported, and those are
+# guaranteed to be present on every Windows installation we support.
+#
+# Costs ~300 KB extra in binary size but matches the "single binary" goal.
+
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]

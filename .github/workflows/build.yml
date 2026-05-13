@@ -1,0 +1,116 @@
+name: Build & Release
+
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      # Rust + rustup are preinstalled on windows-latest. We just make sure
+      # the stable toolchain is the active default and print its version.
+      - name: Verify Rust toolchain (preinstalled)
+        run: |
+          rustup default stable
+          rustup show active-toolchain
+          rustc --version
+          cargo --version
+        shell: pwsh
+
+      # LLVM (clang + llvm-ar) is also preinstalled at C:\Program Files\LLVM
+      # on windows-latest images. build.rs needs both for the
+      # C -> LLVM IR -> obj -> static lib pipeline.
+      - name: Add LLVM to PATH (preinstalled)
+        run: |
+          if (-not (Test-Path "C:\Program Files\LLVM\bin\clang.exe")) {
+            throw "LLVM not found at C:\Program Files\LLVM - runner image change?"
+          }
+          "C:\Program Files\LLVM\bin" | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
+        shell: pwsh
+
+      - name: Verify clang + llvm-ar
+        run: |
+          clang --version
+          llvm-ar --version
+        shell: pwsh
+
+      # Cache cargo registry + git db + the target directory (which also
+      # contains build.rs's sqlite-amalgamation download under
+      # target/release/build/connmon-*/out/sqlite-cache).
+      - name: Cache cargo + target
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: cargo-${{ runner.os }}-${{ hashFiles('Cargo.lock', 'Cargo.toml', '.cargo/config.toml', 'build.rs') }}
+          restore-keys: |
+            cargo-${{ runner.os }}-
+
+      - name: Build (release)
+        run: cargo build --release
+        shell: pwsh
+
+      - name: Verify build artifacts
+        run: |
+          $exe = Get-Item target\release\connmon.exe -ErrorAction Stop
+          Write-Host "exe : $($exe.FullName) [$([math]::Round($exe.Length/1MB,2)) MB]"
+          $ll = Get-ChildItem target\release\build -Recurse -Filter "sqlite3.ll" -ErrorAction SilentlyContinue | Select-Object -First 1
+          if (-not $ll) { throw "sqlite3.ll (LLVM IR) not found - build.rs pipeline regression?" }
+          Write-Host "IR  : $($ll.FullName) [$([math]::Round($ll.Length/1MB,2)) MB]"
+          $lib = Get-ChildItem target\release\build -Recurse -Filter "sqlite3.lib" -ErrorAction SilentlyContinue | Select-Object -First 1
+          if (-not $lib) { throw "sqlite3.lib not found" }
+          Write-Host "lib : $($lib.FullName) [$([math]::Round($lib.Length/1MB,2)) MB]"
+        shell: pwsh
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: connmon-${{ github.sha }}
+          path: target/release/connmon.exe
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Compute release tag
+        id: tag
+        if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+        run: |
+          $shortsha = "${{ github.sha }}".Substring(0, 7)
+          $branch = "${{ github.ref_name }}" -replace '[^A-Za-z0-9._-]', '-'
+          $tag = "build-${{ github.run_number }}-$shortsha"
+          $title = "connmon build #${{ github.run_number }} ($branch @ $shortsha)"
+          "tag=$tag"     | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "title=$title" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+        shell: pwsh
+
+      # `gh` (GitHub CLI) is preinstalled on every GitHub-hosted runner;
+      # GH_TOKEN authenticates against the current repo automatically.
+      - name: Create release (via gh CLI)
+        if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $notes = "Automated build from ${{ github.ref_name }} at commit ${{ github.sha }}.`n`n" +
+            "- SQLite 3.53.1 statically linked, compiled via clang -emit-llvm -> .ll -> .obj -> .lib.`n" +
+            "- Target: x86_64-pc-windows-msvc.`n" +
+            "- Run: ${{ github.run_number }}, Trigger: ${{ github.event_name }}.`n`n" +
+            "Run as Administrator (real-time ETW kernel session). UI on http://127.0.0.1:8085."
+          gh release create "${{ steps.tag.outputs.tag }}" `
+            target\release\connmon.exe `
+            --title "${{ steps.tag.outputs.title }}" `
+            --notes $notes `
+            --target "${{ github.sha }}" `
+            --latest
+        shell: pwsh
